@@ -1,131 +1,118 @@
-import Link from "next/link";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 
-import TicketHeader from "../../components/TicketHeader";
-import TicketMessage from "../../components/TicketMessage";
-import TicketMetadata from "../../components/TicketMetadata";
-import AgentInformation from "../../components/AgentInformation";
-import EscalationPanel from "../../components/EscalationPanel";
+import { EventTimeline } from "../../components/activity/EventTimeline";
+import { HandoffList } from "../../components/activity/HandoffList";
+import { RunAgentButton } from "../../components/runs/RunAgentButton";
+import { RunHistory } from "../../components/runs/RunHistory";
+import { RunSummary } from "../../components/runs/RunSummary";
+import { TicketActions } from "../../components/tickets/TicketActions";
+import { PriorityBadge, SlaBadge, StatusBadge } from "../../components/ui/Badge";
+import { Card, EmptyState, Field, PageHeader } from "../../components/ui/Card";
+import { formatDateTime, formatRelative, humanize } from "../../lib/format";
+import { serverApi } from "../../lib/server-api";
 
-import UpdateTicketStatus from "../../components/UpdateTicketStatus";
-import UpdateTicketPriority from "../../components/UpdateTicketPriority";
-import UpdateAssignedAgent from "../../components/UpdateAssignedAgent";
-import UpdateAgentStatus from "../../components/UpdateAgentStatus";
+type Params = { params: Promise<{ id: string }> };
 
-import RunAgentButton from "../../components/RunAgentButton";
-import AssignHumanAgent from "../../components/AssignHumanAgent";
-import HandoffHistory from "@/app/components/HandoffHistory";
+function parseId(raw: string): number {
+  const id = Number(raw);
+  if (!Number.isInteger(id) || id <= 0) notFound();
+  return id;
+}
 
-import { getTicket } from "../../lib/api";
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  return { title: `Ticket #${(await params).id}` };
+}
 
-type TicketDetailsPageProps = {
-  params: Promise<{
-    id: string;
-  }>;
-};
-
-export default async function TicketDetailsPage({
-  params,
-}: TicketDetailsPageProps) {
-  const { id } = await params;
-
-  const ticket = await getTicket(Number(id));
+export default async function TicketPage({ params }: Params) {
+  const id = parseId((await params).id);
+  const [ticket, runs, events, handoffs] = await Promise.all([
+    serverApi.ticket(id),
+    serverApi.ticketRuns(id),
+    serverApi.ticketEvents(id),
+    serverApi.ticketHandoffs(id),
+  ]);
+  const latest = runs[0];
+  const agentCanWork = ticket.status === "open" || ticket.status === "pending_customer";
 
   return (
-    <div className="space-y-6 p-8">
-
-      {/* Ticket Header */}
-      <TicketHeader
-        id={String(ticket.id)}
-        subject={ticket.subject}
-        category={ticket.category}
-        status={ticket.status}
-        priority={ticket.priority}
+    <>
+      <PageHeader
+        title={ticket.subject}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <span>#{ticket.id}</span>
+            <StatusBadge status={ticket.status} />
+            <PriorityBadge priority={ticket.priority} />
+            <SlaBadge breached={ticket.sla_breached} />
+          </span>
+        }
+        actions={<RunAgentButton ticketId={ticket.id} disabled={!agentCanWork} />}
       />
 
-      {/* Ticket Message */}
-      <TicketMessage message={ticket.message} />
+      <div className="grid gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Card title="Message">
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+              {ticket.message}
+            </p>
+            {ticket.resolution_summary && (
+              <div className="mt-4 rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">
+                <span className="font-medium">Resolution: </span>
+                {ticket.resolution_summary}
+              </div>
+            )}
+          </Card>
 
-      {/* Ticket Metadata */}
-      <TicketMetadata
-        id={String(ticket.id)}
-        createdAt={ticket.created_at}
-        assignedAgent={ticket.assigned_agent ?? "Unassigned"}
-      />
+          <Card title="Latest agent run">
+            {latest ? (
+              <RunSummary run={latest} />
+            ) : (
+              <EmptyState>
+                {agentCanWork
+                  ? "Run the agent to route and triage this ticket."
+                  : "The agent only works open or pending tickets."}
+              </EmptyState>
+            )}
+          </Card>
 
-      {/* Agent Information */}
-      <AgentInformation
-        agentName={ticket.assigned_agent ?? "Unassigned"}
-        agentType={ticket.agent_type ?? "Not assigned"}
-        status={ticket.agent_status ?? "Idle"}
-      />
+          <Card title="Escalations">
+            <HandoffList handoffs={handoffs} />
+          </Card>
 
-      {/* Update Ticket Status */}
-      <UpdateTicketStatus
-        ticketId={ticket.id}
-        currentStatus={ticket.status}
-      />
-
-      {/* Update Ticket Priority */}
-      <UpdateTicketPriority
-        ticketId={ticket.id}
-        currentPriority={ticket.priority}
-      />
-
-      {/* Update Assigned Agent */}
-      <UpdateAssignedAgent
-        ticketId={ticket.id}
-        currentAgent={ticket.assigned_agent}
-      />
-
-      {/* Update Agent Status */}
-      <UpdateAgentStatus
-        ticketId={ticket.id}
-        currentStatus={ticket.agent_status}
-      />
-
-      {/* AI Agent */}
-      <div className="rounded-xl border bg-white p-5 shadow-sm">
-        <h2 className="text-lg font-semibold text-gray-900">
-          AI Agent
-        </h2>
-
-        <p className="mt-2 text-sm text-gray-500">
-          Run the multi-agent system to analyze this ticket.
-        </p>
-
-        <div className="mt-4">
-          <RunAgentButton ticketId={ticket.id} />
+          <Card title="Activity">
+            <EventTimeline events={events} />
+          </Card>
         </div>
 
-        {/* Agent Traces Link */}
-        <div className="mt-4">
-          <Link
-            href={`/traces/${ticket.id}`}
-            className="inline-flex items-center rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
-          >
-            View Agent Traces
-          </Link>
+        <div className="space-y-6">
+          <Card title="Details">
+            <dl className="grid grid-cols-2 gap-4">
+              <Field label="Category">{humanize(ticket.category)}</Field>
+              <Field label="Routed to">{ticket.routed_to ? humanize(ticket.routed_to) : "—"}</Field>
+              <Field label="Assignee">{ticket.assignee ?? "Unassigned"}</Field>
+              <Field label="Requester">{ticket.requester_email ?? "—"}</Field>
+              <Field label="SLA due">
+                {formatDateTime(ticket.sla_due_at)}
+                <span className="block text-xs text-slate-500">
+                  {formatRelative(ticket.sla_due_at)}
+                </span>
+              </Field>
+              <Field label="Created">{formatDateTime(ticket.created_at)}</Field>
+              <Field label="Resolved">{formatDateTime(ticket.resolved_at)}</Field>
+              <Field label="Version">{ticket.version}</Field>
+            </dl>
+          </Card>
+
+          <Card title="Actions">
+            <TicketActions key={ticket.version} ticket={ticket} />
+          </Card>
+
+          <Card title="Run history">
+            <RunHistory runs={runs} />
+          </Card>
         </div>
       </div>
-
-      {/* Human Escalation */}
-      <EscalationPanel
-        ticketId={ticket.id}
-        reason="Payment verification required"
-        status={ticket.status}
-      />
-
-      {/* Human Agent Assignment */}
-      {ticket.status === "Escalated" && (
-        <AssignHumanAgent
-          ticketId={ticket.id}
-          currentAgent={ticket.assigned_agent}
-        />
-      )}
-
-      {/* Handoff History */}
-      <HandoffHistory ticketId={ticket.id} />
-
-    </div>
+    </>
   );
 }

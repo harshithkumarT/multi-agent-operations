@@ -1,116 +1,61 @@
-import type { Ticket, TicketCreate, TicketUpdate } from "../types/ticket";
+import type {
+  Handoff,
+  Run,
+  RunDetail,
+  Ticket,
+  TicketCreate,
+  TicketPage,
+  TicketUpdate,
+} from "../types/api";
+import { toApiError } from "./errors";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL;
+// Browser-side client. Requests go through the same-origin proxy at
+// /api/backend, which attaches the API key on the server.
+const BASE = "/api/backend/api/v1";
 
-async function handleResponse(response: Response) {
-  if (!response.ok) {
-    const error = await response.json();
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body) headers.set("Content-Type", "application/json");
+  headers.set("Accept", "application/json");
 
-    console.error("API Error:", error);
-
-    const message =
-      typeof error.detail === "string"
-        ? error.detail
-        : JSON.stringify(error.detail);
-
-    throw new Error(message || "Something went wrong");
-  }
-
-  return response.json();
+  const response = await fetch(`${BASE}${path}`, { ...init, headers, cache: "no-store" });
+  if (!response.ok) throw await toApiError(response);
+  return (await response.json()) as T;
 }
 
-export async function getTickets(): Promise<Ticket[]> {
-  const response = await fetch(`${API_URL}/tickets`);
+const ifMatch = (version: number) => ({ "If-Match": `W/"${version}"` });
 
-  return handleResponse(response);
-}
+export const api = {
+  listTickets: (query: URLSearchParams) =>
+    request<TicketPage>(`/tickets?${query.toString()}`),
 
-export async function getTicket(id: number): Promise<Ticket> {
-  const response = await fetch(`${API_URL}/tickets/${id}`, {
-    cache: "no-store",
-  });
+  createTicket: (body: TicketCreate) =>
+    request<Ticket>("/tickets", { method: "POST", body: JSON.stringify(body) }),
 
-  return handleResponse(response);
-}
+  updateTicket: (id: number, version: number, body: TicketUpdate) =>
+    request<Ticket>(`/tickets/${id}`, {
+      method: "PATCH",
+      headers: ifMatch(version),
+      body: JSON.stringify(body),
+    }),
 
-export async function createTicket(ticket: TicketCreate): Promise<Ticket> {
-  const response = await fetch(`${API_URL}/tickets`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(ticket),
-  });
+  assignTicket: (id: number, version: number, assignee: string | null) =>
+    request<Ticket>(`/tickets/${id}/assignment`, {
+      method: "PUT",
+      headers: ifMatch(version),
+      body: JSON.stringify({ assignee }),
+    }),
 
-  return handleResponse(response);
-}
-
-export async function updateTicket(
-  id: number,
-  ticket: TicketUpdate,
-): Promise<Ticket> {
-  const response = await fetch(`${API_URL}/tickets/${id}`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(ticket),
-  });
-  return handleResponse(response);
-}
-
-export async function runTicketAgent(id:number) {
-  const respone = await fetch(
-    `${API_URL}/tickets/${id}/run-agent`,{
-      method:"POST",
-    }
-  );
-  return handleResponse(respone)
-}
-
-export async function escalateTicket(id: number) {
-  const response = await fetch(
-    `${API_URL}/tickets/${id}/escalate`,
-    {
+  /** Queue an agent run. The idempotency key makes retries (double clicks,
+   *  flaky networks) return the same run instead of starting another. */
+  requestRun: (ticketId: number, idempotencyKey: string) =>
+    request<Run>(`/tickets/${ticketId}/runs`, {
       method: "POST",
-    }
-  );
+      headers: { "Idempotency-Key": idempotencyKey },
+    }),
 
-  return handleResponse(response);
-}
+  getRun: (id: string) => request<RunDetail>(`/runs/${encodeURIComponent(id)}`),
 
-export async function assignHumanAgent(
-  id: number,
-  agentName: string
-) {
-  const response = await fetch(
-    `${API_URL}/tickets/${id}/assign-human?agent_name=${encodeURIComponent(agentName)}`,
-    {
-      method: "POST",
-    }
-  );
-
-  return handleResponse(response);
-}
-
-export async function getTicketTraces(id: number) {
-  const response = await fetch(
-    `${API_URL}/tickets/${id}/traces`,
-    {
-      cache: "no-store",
-    }
-  );
-
-  return handleResponse(response);
-}
-
-export async function getTicketHandoffs(id: number) {
-  const response = await fetch(
-    `${API_URL}/tickets/${id}/handoffs`,
-    {
-      cache: "no-store",
-    }
-  );
-
-  return handleResponse(response);
-}
+  acceptHandoff: (id: number) =>
+    request<Handoff>(`/handoffs/${id}/accept`, { method: "POST" }),
+};
