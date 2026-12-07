@@ -1,0 +1,31 @@
+# Render blueprint for the backend. Secrets (DATABASE_URL, API_KEYS,
+# OPENAI_API_KEY) are set in the Render dashboard, never in this file.
+services:
+  - type: web
+    name: multi-agent-operations-api
+    runtime: docker
+    rootDir: backend
+    healthCheckPath: /health/ready
+    # Migrations run once per deploy, before new instances take traffic.
+    preDeployCommand: python -m alembic upgrade head
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: LLM_PROVIDER
+        value: openai
+      # Single-instance deploy: run the worker in-process. Set to false and
+      # add a `type: worker` service running `python -m app.worker` to scale out.
+      - key: WORKER_EMBEDDED
+        value: "true"
+      - key: CORS_ALLOW_ORIGINS
+        sync: false
+      # Address range of Render's proxy, so client IPs from X-Forwarded-For
+      # are trusted only when they come from it.
+      - key: FORWARDED_ALLOW_IPS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: API_KEYS
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
