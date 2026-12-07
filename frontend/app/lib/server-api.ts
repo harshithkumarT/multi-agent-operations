@@ -1,6 +1,7 @@
 import "server-only";
 
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 
 import type {
   Handoff,
@@ -25,6 +26,8 @@ function backendConfig(): { baseUrl: string; apiKey: string } {
 }
 
 async function get<T>(path: string): Promise<T> {
+  // Live operational data: never fetch at build time, always per request.
+  await connection();
   const { baseUrl, apiKey } = backendConfig();
   const response = await fetch(`${baseUrl}${path}`, {
     headers: { "X-API-Key": apiKey, Accept: "application/json" },
